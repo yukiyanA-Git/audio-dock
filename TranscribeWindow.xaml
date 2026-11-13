@@ -1,0 +1,157 @@
+<Window x:Class="AudioQuickWidget.TranscribeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AudioDock - リアルタイム文字起こし＆翻訳メモ" 
+        Height="490" Width="420"
+        WindowStyle="None" 
+        AllowsTransparency="True" 
+        Background="Transparent"
+        Topmost="True" 
+        ShowInTaskbar="True"
+        ResizeMode="CanResizeWithGrip"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
+
+    <Window.Resources>
+        <Style x:Key="MiniBtnStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="#CCCCCC"/>
+            <Setter Property="Background" Value="#22FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#44FFFFFF"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#F213141F" CornerRadius="12" BorderBrush="#44FFFFFF" BorderThickness="1" Margin="8">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" Direction="270" ShadowDepth="4" Opacity="0.6"/>
+        </Border.Effect>
+
+        <Grid Margin="12,10,12,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/> <!-- ヘッダー 1 -->
+                <RowDefinition Height="Auto"/> <!-- ヘッダー 2 (翻訳・キャプチャ設定バー) -->
+                <RowDefinition Height="*"/>    <!-- メイン文字起こしログ -->
+                <RowDefinition Height="Auto"/> <!-- フッター・操作ボタン -->
+            </Grid.RowDefinitions>
+
+            <!-- ヘッダー 1 -->
+            <Grid Grid.Row="0" Margin="0,0,0,6">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="📝" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="文字起こし ＆ 翻訳メモ" FontWeight="Bold" Foreground="#FFFFFF" FontSize="13" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="OverlayToggleBtn" Content="🖥️ 字幕HUD" ToolTip="動画・映画の上に字幕を重ねて表示するオーバーレイを開く" Style="{StaticResource MiniBtnStyle}" Background="#2563EB" Foreground="#FFFFFF" Click="ToggleOverlay_Click" Margin="0,0,4,0"/>
+                    <Button Content="クリア" ToolTip="ログをクリア" Style="{StaticResource MiniBtnStyle}" Click="Clear_Click" Margin="0,0,4,0"/>
+                    <Button Content="✕" ToolTip="閉じる" Style="{StaticResource MiniBtnStyle}" Click="Close_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ヘッダー 2 (翻訳モード＆音声入力選択) -->
+            <Border Grid.Row="1" Background="#1C2132" CornerRadius="6" Padding="6,4" Margin="0,0,0,8" BorderBrush="#2D3748" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="🌐" FontSize="11" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="TranslateModeCombo" FontSize="11" Width="190" SelectionChanged="TranslateModeCombo_SelectionChanged" Background="#161824" Foreground="#E2E8F0">
+                            <ComboBoxItem Content="🌐 自動翻訳 (PC音:英→日 / 自分:日→英)"/>
+                            <ComboBoxItem Content="🌐 英→日 (洋画・DVD・YouTube翻訳)"/>
+                            <ComboBoxItem Content="🌐 日→英 (自分の発話を英語化)"/>
+                            <ComboBoxItem Content="🚫 翻訳オフ (文字起こしのみ)"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <CheckBox x:Name="LoopbackCheck" Grid.Column="1" Content="相手(PC音)も含む" ToolTip="動画や通話相手のPC音声も文字起こし・翻訳対象にします" Foreground="#94A3B8" FontSize="10" VerticalAlignment="Center" Margin="6,0,0,0" Checked="LoopbackCheck_Changed" Unchecked="LoopbackCheck_Changed"/>
+                </Grid>
+            </Border>
+
+            <!-- ログ表示エリア -->
+            <Border Grid.Row="2" Background="#161824" CornerRadius="8" Padding="6" BorderBrush="#2E3349" BorderThickness="1">
+                <ListBox x:Name="LogItemsControl" Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         VirtualizingStackPanel.IsVirtualizing="True"
+                         VirtualizingStackPanel.VirtualizationMode="Recycling"
+                         ScrollViewer.CanContentScroll="True">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="0"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter/>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{Binding BackgroundColor}" CornerRadius="6" Margin="0,2,0,4" Padding="8,6">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- 話者 & 時間 -->
+                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,3">
+                                        <TextBlock Text="{Binding Speaker}" Foreground="{Binding SpeakerColor}" FontWeight="Bold" FontSize="11" Margin="0,0,6,0"/>
+                                        <TextBlock Text="{Binding TimeStr}" Foreground="#718096" FontSize="10" VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <!-- テキスト本体 (翻訳文がある場合は強調2段表示) -->
+                                    <StackPanel Grid.Row="1">
+                                        <!-- 日本語訳 / 翻訳文 -->
+                                        <TextBlock Text="{Binding TranslatedText}" Foreground="#4ADE80" FontWeight="Bold" FontSize="13" TextWrapping="Wrap" LineHeight="18"
+                                                   Visibility="{Binding TranslationVisibility}" Margin="0,0,0,2"/>
+                                        <!-- 原文 (英語や日本語) -->
+                                        <TextBlock Text="{Binding Text}" Foreground="#E2E8F0" FontSize="12" TextWrapping="Wrap" LineHeight="17"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+
+            <!-- フッター操作エリア -->
+            <Grid Grid.Row="3" Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="StatusInfoText" Text="通話・動画音声の検出待機中..." Foreground="#888899" FontSize="10" VerticalAlignment="Center"/>
+
+                <Button Grid.Column="1" Content="📋 全文コピー" Style="{StaticResource MiniBtnStyle}" Click="CopyAll_Click" Margin="0,0,4,0"/>
+                <Button Grid.Column="2" Content="💾 メモ保存" Style="{StaticResource MiniBtnStyle}" Background="#2563EB" Foreground="#FFFFFF" Click="SaveMemo_Click"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

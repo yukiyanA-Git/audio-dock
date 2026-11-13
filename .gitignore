@@ -1,0 +1,14 @@
+bin/
+obj/
+publish/
+dist/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.wav
+*.user
+*.suo
+.vs/
+.DS_Store
+Thumbs.db
