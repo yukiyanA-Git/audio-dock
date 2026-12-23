@@ -89,12 +89,15 @@ namespace AudioQuickWidget
                 var devices = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
                 foreach (var dev in devices)
                 {
-                    list.Add(new DeviceItem
+                    using (dev)
                     {
-                        Id = dev.ID,
-                        Name = dev.FriendlyName,
-                        IsDefault = (dev.ID == defaultId)
-                    });
+                        list.Add(new DeviceItem
+                        {
+                            Id = dev.ID,
+                            Name = dev.FriendlyName,
+                            IsDefault = (dev.ID == defaultId)
+                        });
+                    }
                 }
             }
             catch { }
@@ -110,12 +113,15 @@ namespace AudioQuickWidget
                 var devices = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
                 foreach (var dev in devices)
                 {
-                    list.Add(new DeviceItem
+                    using (dev)
                     {
-                        Id = dev.ID,
-                        Name = dev.FriendlyName,
-                        IsDefault = (dev.ID == defaultId)
-                    });
+                        list.Add(new DeviceItem
+                        {
+                            Id = dev.ID,
+                            Name = dev.FriendlyName,
+                            IsDefault = (dev.ID == defaultId)
+                        });
+                    }
                 }
             }
             catch { }
@@ -222,79 +228,86 @@ namespace AudioQuickWidget
 
             try
             {
+                int selfPid = Environment.ProcessId;
                 var renderDevices = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
                 int discordCounter = 1;
 
                 foreach (var device in renderDevices)
                 {
-                    try
+                    using (device)
                     {
-                        var sessionManager = device.AudioSessionManager;
-                        sessionManager.RefreshSessions();
-                        var count = sessionManager.Sessions.Count;
-
-                        for (int i = 0; i < count; i++)
+                        try
                         {
-                            var session = sessionManager.Sessions[i];
-                            var processId = (int)session.GetProcessID;
-                            if (processId == 0) continue;
+                            var sessionManager = device.AudioSessionManager;
+                            sessionManager.RefreshSessions();
+                            var sessions = sessionManager.Sessions;
+                            var count = sessions.Count;
 
-                            string processName = "アプリ";
-                            try
+                            for (int i = 0; i < count; i++)
                             {
-                                using var proc = Process.GetProcessById(processId);
-                                processName = proc.ProcessName;
-                            }
-                            catch { }
+                                using var session = sessions[i];
+                                var processId = (int)session.GetProcessID;
+                                if (processId == 0 || processId == selfPid) continue;
 
-                            string lowerProc = processName.ToLower();
-                            string instanceId = session.GetSessionInstanceIdentifier ?? string.Empty;
-                            string identifier = session.GetSessionIdentifier ?? string.Empty;
-
-                            // サブテキストの判定
-                            string subType = string.Empty;
-                            if (lowerProc.Contains("discord"))
-                            {
-                                if (instanceId.Contains("communications", StringComparison.OrdinalIgnoreCase) ||
-                                    identifier.Contains("communications", StringComparison.OrdinalIgnoreCase))
+                                string processName = "アプリ";
+                                try
                                 {
-                                    subType = "ボイス通話音声";
+                                    using var proc = Process.GetProcessById(processId);
+                                    processName = proc.ProcessName;
                                 }
-                                else if (count > 1)
+                                catch { }
+
+                                if (string.Equals(processName, "AudioDock", StringComparison.OrdinalIgnoreCase)) continue;
+
+                                string lowerProc = processName.ToLower();
+                                string instanceId = session.GetSessionInstanceIdentifier ?? string.Empty;
+                                string identifier = session.GetSessionIdentifier ?? string.Empty;
+
+                                // サブテキストの判定
+                                string subType = string.Empty;
+                                if (lowerProc.Contains("discord"))
                                 {
-                                    subType = $"セッション #{discordCounter++}";
+                                    if (instanceId.Contains("communications", StringComparison.OrdinalIgnoreCase) ||
+                                        identifier.Contains("communications", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        subType = "ボイス通話音声";
+                                    }
+                                    else if (count > 1)
+                                    {
+                                        subType = $"セッション #{discordCounter++}";
+                                    }
+                                    else
+                                    {
+                                        subType = "通知音・効果音";
+                                    }
+                                }
+                                else if (session.IsSystemSoundsSession)
+                                {
+                                    subType = "システム音";
                                 }
                                 else
                                 {
-                                    subType = "通知音・効果音";
+                                    subType = $"PID: {processId}";
                                 }
-                            }
-                            else if (session.IsSystemSoundsSession)
-                            {
-                                subType = "システム音";
-                            }
-                            else
-                            {
-                                subType = $"PID: {processId}";
-                            }
 
-                            // 固有のキー（デバイスID + プロセスID + 種別）でリフレッシュ時のチラつきを防止
-                            string uniqueKey = $"{device.ID}_{processId}_{subType}";
+                                // 固有のキー（デバイスID + プロセスID + 種別）でリフレッシュ時のチラつきを防止
+                                string uniqueKey = $"{device.ID}_{processId}_{subType}";
 
-                            results.Add(new AppSessionInfo
-                            {
-                                ProcessId = processId,
-                                ProcessName = processName,
-                                SubTypeName = subType,
-                                SessionKey = uniqueKey,
-                                DeviceId = device.ID,
-                                Volume = session.SimpleAudioVolume.Volume * 100f,
-                                IsMuted = session.SimpleAudioVolume.Mute,
-                                SessionIndex = i
-                            });
+                                results.Add(new AppSessionInfo
+                                {
+                                    ProcessId = processId,
+                                    ProcessName = processName,
+                                    SubTypeName = subType,
+                                    SessionKey = uniqueKey,
+                                    DeviceId = device.ID,
+                                    Volume = session.SimpleAudioVolume.Volume * 100f,
+                                    IsMuted = session.SimpleAudioVolume.Mute,
+                                    SessionIndex = i
+                                });
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
             }
             catch { }
@@ -307,23 +320,30 @@ namespace AudioQuickWidget
                 {
                     // ウィンドウが表示されている（完全に終了またはトレイに隠れていない）Discordプロセスのみ対象
                     var discordProcs = Process.GetProcessesByName("Discord");
-                    var activeGuiProc = discordProcs.FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrEmpty(p.MainWindowTitle));
-
-                    if (activeGuiProc != null)
+                    try
                     {
-                        string defaultDevId = _defaultPlaybackDevice?.ID ?? string.Empty;
+                        var activeGuiProc = discordProcs.FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrEmpty(p.MainWindowTitle));
 
-                        results.Add(new AppSessionInfo
+                        if (activeGuiProc != null)
                         {
-                            ProcessId = activeGuiProc.Id,
-                            ProcessName = "Discord",
-                            SubTypeName = "待機中 (通話・通知)",
-                            SessionKey = $"standby_discord_{activeGuiProc.Id}",
-                            DeviceId = defaultDevId,
-                            Volume = 100f,
-                            IsMuted = false,
-                            SessionIndex = -1
-                        });
+                            string defaultDevId = _defaultPlaybackDevice?.ID ?? string.Empty;
+
+                            results.Add(new AppSessionInfo
+                            {
+                                ProcessId = activeGuiProc.Id,
+                                ProcessName = "Discord",
+                                SubTypeName = "待機中 (通話・通知)",
+                                SessionKey = $"standby_discord_{activeGuiProc.Id}",
+                                DeviceId = defaultDevId,
+                                Volume = 100f,
+                                IsMuted = false,
+                                SessionIndex = -1
+                            });
+                        }
+                    }
+                    finally
+                    {
+                        foreach (var p in discordProcs) p.Dispose();
                     }
                 }
             }
@@ -336,22 +356,27 @@ namespace AudioQuickWidget
         {
             try
             {
-                var device = _deviceEnumerator.GetDevice(deviceId);
+                using var device = _deviceEnumerator.GetDevice(deviceId);
                 if (device != null)
                 {
                     var sessions = device.AudioSessionManager.Sessions;
-                    if (sessionIndex >= 0 && sessionIndex < sessions.Count && (int)sessions[sessionIndex].GetProcessID == processId)
+                    if (sessionIndex >= 0 && sessionIndex < sessions.Count)
                     {
-                        sessions[sessionIndex].SimpleAudioVolume.Volume = Math.Clamp(volume / 100f, 0f, 1f);
-                        return;
+                        using var targetSession = sessions[sessionIndex];
+                        if ((int)targetSession.GetProcessID == processId)
+                        {
+                            targetSession.SimpleAudioVolume.Volume = Math.Clamp(volume / 100f, 0f, 1f);
+                            return;
+                        }
                     }
 
                     // インデックスが合わない場合はプロセスID一致でフォールバック
                     for (int i = 0; i < sessions.Count; i++)
                     {
-                        if ((int)sessions[i].GetProcessID == processId)
+                        using var s = sessions[i];
+                        if ((int)s.GetProcessID == processId)
                         {
-                            sessions[i].SimpleAudioVolume.Volume = Math.Clamp(volume / 100f, 0f, 1f);
+                            s.SimpleAudioVolume.Volume = Math.Clamp(volume / 100f, 0f, 1f);
                         }
                     }
                 }
@@ -363,22 +388,27 @@ namespace AudioQuickWidget
         {
             try
             {
-                var device = _deviceEnumerator.GetDevice(deviceId);
+                using var device = _deviceEnumerator.GetDevice(deviceId);
                 if (device != null)
                 {
                     var sessions = device.AudioSessionManager.Sessions;
-                    if (sessionIndex >= 0 && sessionIndex < sessions.Count && (int)sessions[sessionIndex].GetProcessID == processId)
+                    if (sessionIndex >= 0 && sessionIndex < sessions.Count)
                     {
-                        sessions[sessionIndex].SimpleAudioVolume.Mute = isMuted;
-                        return;
+                        using var targetSession = sessions[sessionIndex];
+                        if ((int)targetSession.GetProcessID == processId)
+                        {
+                            targetSession.SimpleAudioVolume.Mute = isMuted;
+                            return;
+                        }
                     }
 
                     // インデックスが合わない場合はプロセスID一致でフォールバック
                     for (int i = 0; i < sessions.Count; i++)
                     {
-                        if ((int)sessions[i].GetProcessID == processId)
+                        using var s = sessions[i];
+                        if ((int)s.GetProcessID == processId)
                         {
-                            sessions[i].SimpleAudioVolume.Mute = isMuted;
+                            s.SimpleAudioVolume.Mute = isMuted;
                         }
                     }
                 }

@@ -25,11 +25,29 @@ namespace AudioQuickWidget
         public ObservableCollection<AudioItemViewModel> AppItems { get; } = new();
         public ObservableCollection<AudioItemViewModel> AllConfigurableItems { get; } = new();
 
+        private static readonly Brush CircleMutedBrush = CreateFrozenBrush(220, 53, 69);
+        private static readonly Brush CircleActiveBrush = CreateFrozenBrush(40, 167, 69);
+        private static readonly Brush CircleDisabledBrush = CreateFrozenBrush(100, 116, 139);
+        private static readonly Brush MicActiveBrush = CreateFrozenBrush(74, 222, 128);
+        private static readonly Brush MicIdleBrush = CreateFrozenBrush(148, 163, 184);
+        private static readonly Brush RecStartBrush = CreateFrozenBrush(220, 53, 69);
+        private static readonly Brush RecStopBrush = CreateFrozenBrush(40, 167, 69);
+        private static readonly Brush RecActiveTextBrush = CreateFrozenBrush(248, 113, 113);
+
+        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
         private bool _isUpdatingDeviceDropdowns = false;
         private Point _circleDragStartMouse;
         private Point _circleDragStartWin;
         private bool _isDraggingCircle = false;
         private bool _hasMovedCircle = false;
+        private readonly DispatcherTimer _circleClickTimer;
+        private string _currentRecordingModeLabel = "デュアル録音";
 
         public MainWindow()
         {
@@ -64,12 +82,12 @@ namespace AudioQuickWidget
                             {
                                 int pct = Math.Min(100, (int)(peak * 400));
                                 _transcribeWindow.StatusInfoText.Text = $"🎤 音声入力中 ({pct}%)";
-                                _transcribeWindow.StatusInfoText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                                _transcribeWindow.StatusInfoText.Foreground = MicActiveBrush;
                             }
                             else
                             {
                                 _transcribeWindow.StatusInfoText.Text = "待機中 (発話待ち)";
-                                _transcribeWindow.StatusInfoText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                                _transcribeWindow.StatusInfoText.Foreground = MicIdleBrush;
                             }
                         }
                     });
@@ -150,12 +168,31 @@ namespace AudioQuickWidget
                 SaveModeCombo.SelectedIndex = Math.Clamp(_settings.SaveMode, 0, 2);
             }
 
+            _circleClickTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(220)
+            };
+            _circleClickTimer.Tick += (s, e) =>
+            {
+                _circleClickTimer.Stop();
+                var inItem = MasterItems.FirstOrDefault(i => i.Id == "master_capture");
+                if (inItem != null && !inItem.IsEnabled)
+                {
+                    // マイク未検出時はクリックでそのままパネルを開く
+                    ExpandPanel_Click(this, new RoutedEventArgs());
+                }
+                else
+                {
+                    ToggleMasterMic();
+                }
+            };
+
             RefreshAll();
 
-            // 500msの高速自動同期（手動更新ボタン不要化）
+            // 1500ms間隔のフォールバック自動同期（基本はイベント駆動で即時反映しメモリ・CPU負荷を低減）
             _fastSyncTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(500)
+                Interval = TimeSpan.FromMilliseconds(1500)
             };
             _fastSyncTimer.Tick += (s, e) => SyncState();
             _fastSyncTimer.Start();
@@ -178,6 +215,16 @@ namespace AudioQuickWidget
             var captureDevs = _audioManager.GetCaptureDevices();
             CaptureDeviceCombo.ItemsSource = captureDevs;
             CaptureDeviceCombo.SelectedItem = captureDevs.FirstOrDefault(d => d.IsDefault);
+
+            bool hasCapture = captureDevs.Count > 0;
+            CaptureDeviceCombo.IsEnabled = hasCapture;
+            NoCaptureDeviceText.Visibility = hasCapture ? Visibility.Collapsed : Visibility.Visible;
+
+            if (!_recorder.IsRecording)
+            {
+                RecordStatusText.Text = hasCapture ? "待機中 (マイク & PC音声)" : "待機中 (PC音声のみ / マイク未検出)";
+                RecordStatusText.Foreground = MicIdleBrush;
+            }
 
             _isUpdatingDeviceDropdowns = false;
         }
@@ -213,16 +260,18 @@ namespace AudioQuickWidget
             AllConfigurableItems.Add(outItem);
 
             // 2. マイク（マスター入力）
+            bool hasCaptureDevice = _audioManager.DefaultCaptureDevice != null;
             var (inVol, inMute) = _audioManager.GetMasterCapture();
             var inItem = new AudioItemViewModel
             {
                 Id = "master_capture",
                 SettingsKey = "master_capture",
                 Name = "マイク / 入力",
-                SubText = "Windows Microphone",
+                SubText = hasCaptureDevice ? "Windows Microphone" : "入力デバイス未検出（スライダー無効）",
                 Icon = "🎤",
                 Volume = inVol,
                 IsMuted = inMute,
+                IsEnabled = hasCaptureDevice,
                 Type = AudioItemType.MasterInput,
                 IsVisible = !_settings.HiddenItems.GetValueOrDefault("master_capture", false),
                 OnVolumeChangedByUser = (item, vol) =>
@@ -249,7 +298,15 @@ namespace AudioQuickWidget
             }
 
             AppCountBadge.Text = $"({AppItems.Count})";
+            UpdateAppEmptyState();
             UpdateCircleIndicator();
+        }
+
+        private void UpdateAppEmptyState()
+        {
+            NoAppSessionsText.Visibility = (AppItemsList.Visibility == Visibility.Visible && AppItems.Count == 0)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private void AddAppItem(AppSessionInfo app)
@@ -315,10 +372,19 @@ namespace AudioQuickWidget
             var inItem = MasterItems.FirstOrDefault(i => i.Id == "master_capture");
             if (inItem != null)
             {
+                bool hasCapture = _audioManager.DefaultCaptureDevice != null;
+                inItem.IsEnabled = hasCapture;
+                inItem.SubText = hasCapture ? "Windows Microphone" : "入力デバイス未検出（スライダー無効）";
                 var (inVol, inMute) = _audioManager.GetMasterCapture();
                 inItem.Volume = inVol;
                 inItem.IsMuted = inMute;
                 UpdateCircleIndicator();
+            }
+
+            // 丸ボタンモード中または最小化中はアプリ別セッション列挙をスキップして負荷・メモリを削減
+            if (FullPanelContainer.Visibility != Visibility.Visible || WindowState == WindowState.Minimized)
+            {
+                return;
             }
 
             // アプリ同期
@@ -353,20 +419,29 @@ namespace AudioQuickWidget
             }
 
             AppCountBadge.Text = $"({AppItems.Count})";
+            UpdateAppEmptyState();
         }
 
         private void UpdateCircleIndicator()
         {
             var inItem = MasterItems.FirstOrDefault(i => i.Id == "master_capture");
-            if (inItem != null && inItem.IsMuted)
+            if (inItem != null && !inItem.IsEnabled)
             {
-                CircleIndicator.Fill = new SolidColorBrush(Color.FromRgb(220, 53, 69)); // 赤（MUTE）
+                CircleIndicator.Fill = CircleDisabledBrush;
+                CircleMicIcon.Text = "🎧";
+                CircleModeContainer.ToolTip = "入力デバイス未検出\nクリック / 右クリック: AudioDock を開く";
+            }
+            else if (inItem != null && inItem.IsMuted)
+            {
+                CircleIndicator.Fill = CircleMutedBrush;
                 CircleMicIcon.Text = "🔇";
+                CircleModeContainer.ToolTip = "左クリック: マイクミュート解除\nダブルクリック / 右クリック: AudioDock を開く";
             }
             else
             {
-                CircleIndicator.Fill = new SolidColorBrush(Color.FromRgb(40, 167, 69)); // 緑（ON）
+                CircleIndicator.Fill = CircleActiveBrush;
                 CircleMicIcon.Text = "🎤";
+                CircleModeContainer.ToolTip = "左クリック: マイクミュート切替\nダブルクリック / 右クリック: AudioDock を開く";
             }
         }
 
@@ -375,6 +450,16 @@ namespace AudioQuickWidget
         // ==========================================
         private void Circle_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.ClickCount == 2)
+            {
+                _circleClickTimer.Stop();
+                _isDraggingCircle = false;
+                CircleModeContainer.ReleaseMouseCapture();
+                ExpandPanel_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                return;
+            }
+
             _isDraggingCircle = true;
             _hasMovedCircle = false;
             _circleDragStartMouse = PointToScreen(e.GetPosition(this));
@@ -415,8 +500,9 @@ namespace AudioQuickWidget
                 }
                 else
                 {
-                    // 移動していなければクリックとみなし、マイクミュートを切り替え
-                    ToggleMasterMic();
+                    // 移動していなければクリックとみなし、ダブルクリック判定後に処理
+                    _circleClickTimer.Stop();
+                    _circleClickTimer.Start();
                 }
             }
         }
@@ -502,6 +588,7 @@ namespace AudioQuickWidget
             }
 
             _settings.Save();
+            SyncState();
         }
 
         // アコーディオン開閉
@@ -517,6 +604,7 @@ namespace AudioQuickWidget
                 AppItemsList.Visibility = Visibility.Visible;
                 AppAccordionArrow.Text = "▼";
             }
+            UpdateAppEmptyState();
         }
 
         // ウィンドウドラッグ（フルパネル時）
@@ -635,15 +723,31 @@ namespace AudioQuickWidget
                 _recordStartTime = DateTime.Now;
                 _recordingTimer.Start();
 
+                if (_recorder.HasMicCapture && _recorder.HasLoopbackCapture)
+                    _currentRecordingModeLabel = "デュアル録音";
+                else if (_recorder.HasLoopbackCapture)
+                    _currentRecordingModeLabel = "PC音声のみ";
+                else if (_recorder.HasMicCapture)
+                    _currentRecordingModeLabel = "マイクのみ";
+                else
+                    _currentRecordingModeLabel = "録音デバイスなし";
+
                 RecordButton.Content = "■ 停止";
-                RecordButton.Background = new SolidColorBrush(Color.FromRgb(40, 167, 69)); // 録音中は緑の停止ボタン
-                RecordStatusText.Text = "録音中: 00:00 (デュアル録音)";
-                RecordStatusText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                RecordButton.Background = RecStopBrush; // 録音中は緑の停止ボタン
+                RecordStatusText.Text = $"録音中: 00:00 ({_currentRecordingModeLabel})";
+                RecordStatusText.Foreground = RecActiveTextBrush;
 
                 // 文字起こし画面を自動オープン（または待機表示）
                 EnsureTranscribeWindow();
-                string micName = capDev?.FriendlyName ?? "既定マイク";
-                _transcribeWindow?.AddLine("システム", $"録音・文字起こしを開始しました (使用マイク: {micName})", true);
+                if (_recorder.HasMicCapture)
+                {
+                    string micName = capDev?.FriendlyName ?? "既定マイク";
+                    _transcribeWindow?.AddLine("システム", $"録音・文字起こしを開始しました (使用マイク: {micName})", true);
+                }
+                else
+                {
+                    _transcribeWindow?.AddLine("システム", "録音・文字起こしを開始しました (マイク未検出のためPC音声のみ録音)", false);
+                }
             }
             else
             {
@@ -652,9 +756,9 @@ namespace AudioQuickWidget
                 var (micFile, pcFile) = _recorder.StopRecording();
 
                 RecordButton.Content = "● 録音開始";
-                RecordButton.Background = new SolidColorBrush(Color.FromRgb(220, 53, 69)); // 赤
+                RecordButton.Background = RecStartBrush; // 赤
                 RecordStatusText.Text = "録音完了！";
-                RecordStatusText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                RecordStatusText.Foreground = MicActiveBrush;
 
                 _transcribeWindow?.AddLine("システム", "録音を停止しました。メモを自動保存しました。", false);
 
@@ -786,7 +890,7 @@ namespace AudioQuickWidget
             if (_recorder.IsRecording)
             {
                 TimeSpan elapsed = DateTime.Now - _recordStartTime;
-                RecordStatusText.Text = $"録音中: {elapsed:mm\\:ss} (デュアル録音)";
+                RecordStatusText.Text = $"録音中: {elapsed:mm\\:ss} ({_currentRecordingModeLabel})";
             }
         }
 

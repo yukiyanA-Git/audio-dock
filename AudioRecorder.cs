@@ -44,6 +44,8 @@ namespace AudioQuickWidget
         private readonly SpeakerDiarizer _diarizer = new();
 
         public bool IsRecording { get; private set; }
+        public bool HasMicCapture { get; private set; }
+        public bool HasLoopbackCapture { get; private set; }
         public bool TranscribeLoopback { get; set; } = false; // デフォルトはOFF (ゲーム音・BGMの誤文字起こしを防止)
 
         public event Action<string, string, bool>? AudioChunkReady; // chunkFilePath, speaker, isSelf
@@ -72,77 +74,87 @@ namespace AudioQuickWidget
             }
 
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            _micFilePath = Path.Combine(_outputDirectory, $"Record_{timestamp}_MyVoice.wav");
-            _loopbackFilePath = Path.Combine(_outputDirectory, $"Record_{timestamp}_PCVoice.wav");
+            _micFilePath = null;
+            _loopbackFilePath = null;
+            HasMicCapture = false;
+            HasLoopbackCapture = false;
 
-            // 1. マイク録音 (自分の声)
-            try
+            // 1. マイク録音 (自分の声) — 入力デバイスが存在する場合のみ開始
+            if (micDevice != null)
             {
-                _micCapture = micDevice != null ? new WasapiCapture(micDevice) : new WasapiCapture();
-                _micWriter = new WaveFileWriter(_micFilePath, _micCapture.WaveFormat);
-
-                _micIsSpeaking = false;
-                _micChunkPeak = 0f;
-
-                _micCapture.DataAvailable += (s, a) =>
+                try
                 {
-                    _micWriter?.Write(a.Buffer, 0, a.BytesRecorded);
+                    _micFilePath = Path.Combine(_outputDirectory, $"Record_{timestamp}_MyVoice.wav");
+                    _micCapture = new WasapiCapture(micDevice);
+                    _micWriter = new WaveFileWriter(_micFilePath, _micCapture.WaveFormat);
 
-                    // 32-bit float のピーク音量を計測
-                    float peak = GetPeakAmplitude(a.Buffer, a.BytesRecorded);
-                    MicLevelChanged?.Invoke(peak);
+                    _micIsSpeaking = false;
+                    _micChunkPeak = 0f;
 
-                    // 環境音・マイク固有の暗騒音レベルを適応学習
-                    if (peak < 0.025f)
+                    _micCapture.DataAvailable += (s, a) =>
                     {
-                        _micNoiseFloor = _micNoiseFloor * 0.95f + peak * 0.05f;
-                    }
-                    float activeThreshold = Math.Max(0.012f, _micNoiseFloor * 2.2f);
+                        _micWriter?.Write(a.Buffer, 0, a.BytesRecorded);
 
-                    lock (_chunkLock)
-                    {
-                        var now = DateTime.Now;
+                        // 32-bit float のピーク音量を計測
+                        float peak = GetPeakAmplitude(a.Buffer, a.BytesRecorded);
+                        MicLevelChanged?.Invoke(peak);
 
-                        if (peak >= activeThreshold)
+                        // 環境音・マイク固有の暗騒音レベルを適応学習
+                        if (peak < 0.025f)
                         {
-                            // 声を検出
-                            _micLastVoiceTime = now;
-                            _micChunkPeak = Math.Max(_micChunkPeak, peak);
+                            _micNoiseFloor = _micNoiseFloor * 0.95f + peak * 0.05f;
+                        }
+                        float activeThreshold = Math.Max(0.012f, _micNoiseFloor * 2.2f);
 
-                            if (!_micIsSpeaking)
+                        lock (_chunkLock)
+                        {
+                            var now = DateTime.Now;
+
+                            if (peak >= activeThreshold)
                             {
-                                // 新しい発話の開始
-                                _micIsSpeaking = true;
-                                StartNewMicChunk();
+                                // 声を検出
+                                _micLastVoiceTime = now;
+                                _micChunkPeak = Math.Max(_micChunkPeak, peak);
+
+                                if (!_micIsSpeaking)
+                                {
+                                    // 新しい発話の開始
+                                    _micIsSpeaking = true;
+                                    StartNewMicChunk();
+                                }
+                            }
+
+                            if (_micIsSpeaking)
+                            {
+                                _micChunkWriter?.Write(a.Buffer, 0, a.BytesRecorded);
+
+                                double speechDuration = (now - _micChunkStartTime).TotalMilliseconds;
+                                double silenceDuration = (now - _micLastVoiceTime).TotalMilliseconds;
+
+                                // フレーズの区切り (0.6秒の沈黙、または4.5秒の最大長に達した場合)
+                                if (silenceDuration >= SilencePauseMs || speechDuration >= MaxChunkMs)
+                                {
+                                    FinalizeMicChunk(activeThreshold);
+                                }
                             }
                         }
+                    };
 
-                        if (_micIsSpeaking)
-                        {
-                            _micChunkWriter?.Write(a.Buffer, 0, a.BytesRecorded);
-
-                            double speechDuration = (now - _micChunkStartTime).TotalMilliseconds;
-                            double silenceDuration = (now - _micLastVoiceTime).TotalMilliseconds;
-
-                            // フレーズの区切り (0.6秒の沈黙、または4.5秒の最大長に達した場合)
-                            if (silenceDuration >= SilencePauseMs || speechDuration >= MaxChunkMs)
-                            {
-                                FinalizeMicChunk(activeThreshold);
-                            }
-                        }
-                    }
-                };
-
-                _micCapture.StartRecording();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Mic capture error: {ex.Message}");
+                    _micCapture.StartRecording();
+                    HasMicCapture = true;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Mic capture error: {ex.Message}");
+                    _micFilePath = null;
+                    HasMicCapture = false;
+                }
             }
 
             // 2. ループバック録音 (PC音声・相手の声・Discord)
             try
             {
+                _loopbackFilePath = Path.Combine(_outputDirectory, $"Record_{timestamp}_PCVoice.wav");
                 _loopbackCapture = playbackDevice != null ? new WasapiLoopbackCapture(playbackDevice) : new WasapiLoopbackCapture();
                 _loopbackWriter = new WaveFileWriter(_loopbackFilePath, _loopbackCapture.WaveFormat);
 
@@ -197,10 +209,13 @@ namespace AudioQuickWidget
                 };
 
                 _loopbackCapture.StartRecording();
+                HasLoopbackCapture = true;
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Loopback capture error: {ex.Message}");
+                _loopbackFilePath = null;
+                HasLoopbackCapture = false;
             }
 
             IsRecording = true;

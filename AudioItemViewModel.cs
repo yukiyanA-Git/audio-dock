@@ -7,11 +7,23 @@ namespace AudioQuickWidget
 {
     public class AudioItemViewModel : INotifyPropertyChanged
     {
+        private static readonly Brush MutedBrush = CreateFrozenBrush(220, 53, 69);
+        private static readonly Brush ActiveBrush = CreateFrozenBrush(40, 167, 69);
+        private static readonly Brush DisabledBrush = CreateFrozenBrush(100, 116, 139);
+
+        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
         private string _name = string.Empty;
         private string _subText = string.Empty;
         private float _volume;
         private bool _isMuted;
         private bool _isVisible = true;
+        private bool _isEnabled = true;
         private string _icon = "🔊";
 
         public string Id { get; set; } = string.Empty;
@@ -74,12 +86,30 @@ namespace AudioQuickWidget
             set { if (_isVisible != value) { _isVisible = value; OnPropertyChanged(); } }
         }
 
-        // ラベル改善: 「ON (通常)」 / 「MUTE (消音)」
-        public string MuteButtonText => IsMuted ? "🔇 MUTE" : "🔊 ON";
+        public bool IsEnabled
+        {
+            get => _isEnabled;
+            set
+            {
+                if (_isEnabled != value)
+                {
+                    _isEnabled = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(ControlOpacity));
+                    OnPropertyChanged(nameof(MuteButtonText));
+                    OnPropertyChanged(nameof(MuteButtonBrush));
+                }
+            }
+        }
 
-        public Brush MuteButtonBrush => IsMuted
-            ? new SolidColorBrush(Color.FromRgb(220, 53, 69)) // 赤
-            : new SolidColorBrush(Color.FromRgb(40, 167, 69)); // 緑
+        public double ControlOpacity => IsEnabled ? 1.0 : 0.55;
+
+        // ラベル改善: 「ON (通常)」 / 「MUTE (消音)」 / 「未接続」
+        public string MuteButtonText => !IsEnabled ? "未接続" : (IsMuted ? "🔇 MUTE" : "🔊 ON");
+
+        public Brush MuteButtonBrush => !IsEnabled
+            ? DisabledBrush
+            : (IsMuted ? MutedBrush : ActiveBrush);
 
         // コールバック
         public Action<AudioItemViewModel, float>? OnVolumeChangedByUser { get; set; }

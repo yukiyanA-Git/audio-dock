@@ -94,6 +94,7 @@
         <Border x:Name="CircleModeContainer" Width="64" Height="64" CornerRadius="32" 
                 Background="#FA181822" BorderBrush="#88FFFFFF" BorderThickness="2"
                 Visibility="Collapsed" Cursor="SizeAll" Margin="10"
+                ToolTip="左クリック: マイクミュート切替 &#x0a;ダブルクリック / 右クリック: AudioDock を開く"
                 PreviewMouseLeftButtonDown="Circle_PreviewMouseLeftButtonDown"
                 PreviewMouseMove="Circle_PreviewMouseMove"
                 PreviewMouseLeftButtonUp="Circle_PreviewMouseLeftButtonUp">
@@ -176,6 +177,7 @@
                                     <TextBlock Text="🎤 入力:" Foreground="#F1F5F9" FontWeight="Medium" FontSize="11" VerticalAlignment="Center"/>
                                     <ComboBox x:Name="CaptureDeviceCombo" Grid.Column="1" SelectionChanged="CaptureDeviceCombo_SelectionChanged" DisplayMemberPath="Name"/>
                                 </Grid>
+                                <TextBlock x:Name="NoCaptureDeviceText" Text="⚠ 入力デバイスが検出されていません（マイク未接続）" Foreground="#FBBF24" FontSize="10" Margin="0,4,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
 
@@ -215,6 +217,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Background="#222B38" CornerRadius="8" Margin="0,2,0,6" Padding="10,7" BorderBrush="#334155" BorderThickness="1"
+                                            Opacity="{Binding ControlOpacity}"
                                             Visibility="{Binding IsVisible, Converter={x:Static local:BooleanToVisibilityConverter.Instance}}">
                                         <Grid>
                                             <Grid.RowDefinitions>
@@ -240,6 +243,7 @@
                                                         Content="{Binding MuteButtonText}" 
                                                         Background="{Binding MuteButtonBrush}" 
                                                         Style="{StaticResource WidgetButtonStyle}"
+                                                        IsEnabled="{Binding IsEnabled}"
                                                         Click="MuteButton_Click"
                                                         Tag="{Binding}"
                                                         MinWidth="62" Height="26"/>
@@ -253,6 +257,7 @@
 
                                                 <Slider Grid.Column="0" 
                                                         Value="{Binding Volume, Mode=TwoWay}" 
+                                                        IsEnabled="{Binding IsEnabled}"
                                                         ValueChanged="Slider_ValueChanged"
                                                         Tag="{Binding}"
                                                         VerticalAlignment="Center"/>
@@ -350,6 +355,7 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                                <TextBlock x:Name="NoAppSessionsText" Text="現在、音声を出力している対象アプリはありません" Foreground="#64748B" FontSize="10" Margin="4,6,4,2" HorizontalAlignment="Center" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
 
